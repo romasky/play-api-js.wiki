@@ -18,7 +18,7 @@ This page documents the key differences between **play-api-js** (this project) a
 | Allure Cucumber7 JVM | `allure-cucumberjs` ^3 | Report formatter |
 | AspectJ `@Step` | `allure.step(name, fn)` | Step wrapping |
 | PropertyHandler | `dotenv` + `process.env` | Config loading |
-| `mvn allure:report` | `allure generate` CLI | Report generation |
+| `mvn allure:report` (Java CLI) | `allure generate` (pure JS CLI, no Java needed) | Report generation |
 | `ScenarioContext.java` | `scenarioContext.js` | Shared state module |
 
 ---

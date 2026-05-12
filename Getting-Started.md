@@ -4,7 +4,7 @@
 
 - **Node.js 20+** — [nodejs.org](https://nodejs.org)
 - **npm 9+** (bundled with Node.js)
-- **Allure CLI** (optional, for local HTML reports) — `npm install -g allure-commandline`
+- **No Java required** — the `allure` npm package (pure JS) is bundled as a dev dependency
 
 ## Installation
 
@@ -77,6 +77,7 @@ npx cucumber-js --dry-run --format progress
 | Problem | Solution |
 |---|---|
 | `Error: Cannot find module 'allure-js-commons'` | Run `npm install` |
+| `Error: Cannot find module 'allure'` | Run `npm install` |
 | Tests fail with 429 | Server rate limit hit — increase sleep values in `accountsSteps.js` hooks |
 | `validateStatus` errors | Should not happen — axios is configured to never throw on HTTP errors |
 | Allure report blank | Run `npm run allure:generate` — `allure-results/` must exist and contain JSON files |

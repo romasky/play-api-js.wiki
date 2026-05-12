@@ -17,7 +17,7 @@ The report is auto-deployed to GitHub Pages after every successful push to `main
    ```
    > The `require` entry is needed so `allure-js-commons` functions (`step`, `attachment`) can resolve the global test runtime during step execution.
 2. During the test run, each scenario writes a JSON result file to `allure-results/`
-3. After the run, `allure generate allure-results --clean -o allure-report` builds the HTML report
+3. After the run, `allure generate allure-results -o allure-report` builds the HTML report using the **Awesome UI** (configured in `allure.config.js`)
 4. CI deploys `allure-report/` to GitHub Pages under `/<run-number>/`
 
 ---
@@ -106,6 +106,20 @@ return step(`POST ${path}`, async (ctx) => {
 
 ---
 
+## Report UI: Allure Awesome
+
+The project uses the **Allure Awesome** plugin — a modern UI replacing the classic Allure 2 design. It is enabled via `allure.config.js` in the project root:
+
+```js
+module.exports = {
+  plugins: ["awesome"],
+};
+```
+
+The report generator is the `allure` npm package (pure JS, no Java required), replacing the old `allure-commandline` Java CLI.
+
+---
+
 ## Local Report Generation
 
 ```bash
@@ -116,7 +130,7 @@ npm run allure:generate   # → allure-report/
 npm run allure:open
 
 # Or combined
-npx allure generate allure-results --clean -o allure-report && npx allure open allure-report
+npx allure generate allure-results -o allure-report && npx allure open allure-report
 ```
 
 ---
@@ -129,7 +143,7 @@ gh-pages branch
 ├── 1/        ← run 1
 ├── 2/        ← run 2
 ├── ...
-└── latest/   ← symlink / redirect to most recent run
+└── latest/   ← always points to the most recent run
 ```
 
-The `destination_dir: ${{ github.run_number }}` setting in the workflow creates numbered subdirectories. The `latest/` alias is maintained separately.
+Both `/<run-number>/` and `/latest/` are deployed in a single `gh-pages` push per CI run (no duplicate `pages-build-deployment` jobs).

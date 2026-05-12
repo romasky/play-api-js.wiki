@@ -37,9 +37,10 @@ Default when not specified: `@Run`
 | `actions/setup-node@v4` | Installs Node.js 20, caches npm |
 | `npm ci` | Clean install from `package-lock.json` |
 | **Run tests** | `BASE_URL=... npx cucumber-js --tags "$TAG"` |
-| **Generate Allure report** | `npx allure generate allure-results --clean -o allure-report` — always runs, even on failure |
+| **Generate Allure report** | `npx allure generate allure-results -o allure-report` — always runs, even on failure; uses **Awesome UI** via `allure.config.js` |
 | **Upload allure-results** | Uploads raw JSON results as artifact `allure-results-<run_number>` — 30 day retention |
-| **Deploy to GitHub Pages** | Deploys `allure-report/` to `gh-pages` branch under `/<run_number>/` — only on `main` push |
+| **Prepare deploy directory** | Copies report into `deploy-root/<run_number>/` and `deploy-root/latest/` |
+| **Deploy to GitHub Pages** | Single `gh-pages` push covering both `/<run_number>/` and `/latest/` — only on `main` push |
 
 ### Permissions
 
