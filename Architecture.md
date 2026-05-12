@@ -44,8 +44,9 @@ errorResponse.getCode(res)
 ### REST Client
 `src/api/restClient.js` wraps axios. Key decisions:
 - `validateStatus: () => true` — HTTP errors never throw; all assertions run on response objects
-- Every method is wrapped in `allure.step(...)` — each HTTP call appears as a named step in the report
-- `attachResponse()` adds the response body as a JSON attachment on that step
+- Every method is wrapped in `allure.step(name, (ctx) => {...})` — each HTTP call appears as an expandable sub-step nested inside the Cucumber step
+- `ctx.parameter()` adds `path`, `body`, `headers`, `status` as named parameters on the sub-step
+- `attachment()` attaches `Request Body` and `Response Body` as JSON files visible inside the sub-step
 
 ### Scenario Context
 Central state store. See [Scenario Context](Scenario-Context) for full detail.
@@ -62,9 +63,12 @@ Feature: "Generate email and save as 'email'"
 Feature: "Create user with body and save response as 'createRes'"
   → accountsSteps: reads ctx.str('email'), builds createUserReq({...})
   → restClient.post('/api/v1/users/create', body)
-     → allure.step('POST /api/v1/users/create', ...)
+     → step('POST /api/v1/users/create', async (ctx) => ...)
+        → ctx.parameter('path', ...), ctx.parameter('body', ...)
+        → attachment('Request Body', ...)  ← JSON attached
         → axios.post(...)  ← actual HTTP call
-        → attachResponse(res)  ← JSON attached to Allure step
+        → ctx.parameter('status', '201')
+        → attachment('Response Body', ...)  ← JSON attached
   → ctx.save('createRes', res)
 
 Feature: "Extract 'access_token' from 'createRes' and save as 'token'"

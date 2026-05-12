@@ -10,10 +10,12 @@ The report is auto-deployed to GitHub Pages after every successful push to `main
 
 ## How It Works
 
-1. `allure-cucumberjs` is registered as a Cucumber formatter in `cucumber.js`:
+1. `allure-cucumberjs` is registered in `cucumber.js` both as a formatter **and** as a `require` entry (to register the Allure runtime via `BeforeAll`):
    ```js
+   require: ['src/steps/**/*.js', 'node_modules/allure-cucumberjs/dist/cjs/index.js'],
    format: ['allure-cucumberjs/reporter', ...]
    ```
+   > The `require` entry is needed so `allure-js-commons` functions (`step`, `attachment`) can resolve the global test runtime during step execution.
 2. During the test run, each scenario writes a JSON result file to `allure-results/`
 3. After the run, `allure generate allure-results --clean -o allure-report` builds the HTML report
 4. CI deploys `allure-report/` to GitHub Pages under `/<run-number>/`
@@ -72,18 +74,35 @@ Behaviors
 
 ## Step-Level Attachments
 
-Every HTTP call creates an Allure step with the response body attached as JSON:
+Every HTTP call creates an expandable Allure sub-step nested inside the Cucumber step, with parameters and JSON attachments — matching the Java framework report style:
 
 ```
-▶ POST /api/v1/users/create
-  📎 Response 201
-     { "id": "...", "email": "...", ... }
+▶ Given Create minimal user and save response as "createRes"
+  ▶ POST /api/v1/users/create
+       path   /api/v1/users/create
+       body   {"email":"...","username":"...","password":"..."}
+       status 201
+    📎 Request Body   (JSON)
+    📎 Response Body  (JSON)
 ```
 
-This is implemented in `restClient.js`:
+This is implemented in `restClient.js` using `allure-js-commons` `step()` and `attachment()`:
+
 ```js
-allure.attachment(`Response ${response.status}`, JSON.stringify(body, null, 2), 'application/json');
+const { step, attachment } = require('allure-js-commons');
+
+return step(`POST ${path}`, async (ctx) => {
+  ctx.parameter('path', path);
+  ctx.parameter('body', JSON.stringify(body));
+  attachment('Request Body', JSON.stringify(body, null, 2), 'application/json');
+  const response = await client.post(path, body, { headers });
+  ctx.parameter('status', String(response.status));
+  attachment('Response Body', JSON.stringify(response.data, null, 2), 'application/json');
+  return response;
+});
 ```
+
+> `ctx.parameter()` is the step-context API — it adds parameters directly to the current sub-step (not the test level). `attachment()` attaches a named file visible inside that sub-step.
 
 ---
 
