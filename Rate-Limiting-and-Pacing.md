@@ -29,7 +29,7 @@ Before({ tags: '@allure.label.suite:User_Management' }, async function () {
 });
 
 // Paces Login scenarios: 13s between each (5 req/min = 1 per 12s + 1s buffer)
-Before({ tags: '@allure.label.subSuite:Login' }, async function () {
+Before({ tags: '@allure.label.subSuite:Login', timeout: 15000 }, async function () {
   await sleep(13000);
 });
 ```
@@ -39,6 +39,8 @@ Before({ tags: '@allure.label.subSuite:Login' }, async function () {
 Cucumber-JS `Before` hooks with tag expressions match Feature-level tags (inherited by all child scenarios). This means:
 - Setting `@allure.label.suite:User_Management` once on the Feature header automatically applies the 2s sleep to every scenario in that file
 - No need to add pacing tags to individual scenarios
+- `TokenSecurityTests.feature` deliberately uses `@allure.label.suite:User_Management` (even though its epic is `Authentication`) so its create-user calls inherit the 2 s pacing
+- The Login hook declares `timeout: 15000` — Cucumber's default hook timeout (5 s) is shorter than the 13 s sleep
 
 ---
 

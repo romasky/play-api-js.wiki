@@ -16,15 +16,14 @@ npm install
 
 ## Configuration
 
-The framework reads `.env` in the project root. The defaults work against the live `play-qa.com` API:
+The framework reads `.env` in the project root (git-ignored — create it if missing). The defaults work against the live `play-qa.com` API:
 
 ```
 BASE_URL=https://www.play-qa.com
-CONNECTION_TIMEOUT=20000
-SOCKET_TIMEOUT=20000
+REQUEST_TIMEOUT=20000
 ```
 
-To run against a different environment, set `BASE_URL` at the command line — it overrides `.env`:
+`REQUEST_TIMEOUT` is the single axios deadline in milliseconds (connect + response). To run against a different environment, set `BASE_URL` at the command line — it overrides `.env`:
 
 ```bash
 BASE_URL=https://staging.play-qa.com npm test
@@ -33,20 +32,20 @@ BASE_URL=https://staging.play-qa.com npm test
 ## Running Tests
 
 ```bash
-# Run all @Run scenarios (default)
+# Run all @Run scenarios (default) — ~10 minutes because of rate-limit pacing
 npm test
 
 # Run smoke tests only
 npm run test:smoke
 
 # Run a specific feature file
-npx cucumber-js features/play_qa_api/CreateUserTests.feature
+npx cucumber-js features/play_qa_api/TokenSecurityTests.feature
 
 # Run by tag
 npx cucumber-js --tags "@Negative and @allure.label.subSuite:Login"
 
-# Run with a custom tag expression
-npx cucumber-js --tags "@Run and @Flow"
+# Run a single scenario by name
+npx cucumber-js --name "PUT with empty Bearer token"
 ```
 
 ## Generating Allure Reports
@@ -68,16 +67,16 @@ npm run allure:open
 Check that all step definitions resolve without running actual HTTP requests:
 
 ```bash
-npx cucumber-js --dry-run --format progress
-# Expected: 128 scenarios (128 skipped), 0 undefined
+npx cucumber-js --dry-run --format summary
+# Expected: 181 scenarios (181 skipped), 1082 steps — no "undefined" or "ambiguous"
 ```
 
 ## Common Issues
 
 | Problem | Solution |
 |---|---|
-| `Error: Cannot find module 'allure-js-commons'` | Run `npm install` |
-| `Error: Cannot find module 'allure'` | Run `npm install` |
+| `Error: Cannot find module 'allure-js-commons'` / `'allure'` | Run `npm install` |
 | Tests fail with 429 | Server rate limit hit — increase sleep values in `accountsSteps.js` hooks |
-| `validateStatus` errors | Should not happen — axios is configured to never throw on HTTP errors |
+| Whole run red with `521` / "origin_down" bodies | The origin behind Cloudflare is down — check `curl https://www.play-qa.com/api/v1/health` and re-run later |
+| A scenario is `skipped` and its Before hook is `broken` with "Cannot attach when a step/hook is not running" | An Allure attachment was not awaited; `restClient` awaits every `attachment()` — keep that pattern in new code |
 | Allure report blank | Run `npm run allure:generate` — `allure-results/` must exist and contain JSON files |

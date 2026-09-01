@@ -1,6 +1,6 @@
 # Models Reference
 
-Models live in `src/models/`. They are split into **request builders** (what you send) and **response accessors** (what you read back).
+Models live in `src/models/`. They are split into **request builders** (what you send) and **response assertions** (contracts you check on what comes back).
 
 ---
 
@@ -24,7 +24,7 @@ const body = createUserReq({
 // Full — with all optional sub-objects
 const body = createUserReq({
   email, username, password,
-  profile: profileReq({ firstName, lastName, gender: 'male', bio: 'QA engineer' }),
+  profile: profileReq({ firstName, lastName, gender: 'male', bio: 'QA engineer', interests: ['coding'] }),
   contacts: contactsReq({ phone: '+12345678901', telegram: '@john' }),
   address: addressReq({ country: 'US', city: 'San Francisco', zipCode: '94105' }),
   employment: employmentReq({ status: 'employed', company: 'Acme', position: 'QA Lead' }),
@@ -86,84 +86,63 @@ const body = sendMessageReq({
 
 ---
 
-## Response Accessors
+## Response Assertions
 
-Response models do not transform or validate — they are typed accessors over `res.data`.
+Response models encode a **response-shape contract** and export only `assert*` functions (getters are private). Steps call them directly; generic field checks go through `src/utils/jsonPath.js` instead.
 
 ### `userResponse.js`
 
 ```js
-const user = require('./userResponse');
-
-user.getId(res)           // res.data.id
-user.getEmail(res)        // res.data.email
-user.getUsername(res)     // res.data.username
-user.getAccessToken(res)  // res.data.access_token  (only on 201 create response)
-user.getProfile(res)      // res.data.profile object
-user.getMetadata(res)     // res.data.metadata object
-user.assertNoPassword(res)     // throws if 'password' appears in body
-user.assertNoAccessToken(res)  // throws if 'access_token' appears in body
+const userResponse = require('./userResponse');
+userResponse.assertCoreFields(res);   // throws listing any of id / email / username / profile / metadata that is missing
 ```
 
 ### `loginResponse.js`
 
 ```js
-const login = require('./loginResponse');
-
-login.getAccessToken(res)  // res.data.access_token
-login.getUserId(res)       // res.data.user_id
-login.getEmail(res)        // res.data.email
-login.getUsername(res)     // res.data.username
-login.getExpiresAt(res)    // res.data.expires_at
-```
-
-### `mailboxResponse.js`
-
-```js
-const mb = require('./mailboxResponse');
-
-// Mailbox fields
-mb.getToken(res)          // res.data.token
-mb.getEmailAddress(res)   // res.data.email_address
-mb.getDomain(res)         // res.data.domain
-mb.getMailboxId(res)      // res.data.id
-mb.getExpiresAt(res)      // res.data.expires_at
-
-// Message list fields
-mb.getMessages(res)       // res.data.messages array
-mb.getCount(res)          // res.data.count
-
-// Single message fields
-mb.getMessageId(res)      // res.data.id
-mb.getFrom(res)           // res.data.from
-mb.getSubject(res)        // res.data.subject
-mb.getBody(res)           // res.data.body
-mb.getHtmlBody(res)       // res.data.html_body
-mb.getBodyPreview(res)    // res.data.body_preview
+const loginResponse = require('./loginResponse');
+loginResponse.assertSuccessful(res);  // success === true AND access_token, user_id, email, username, expires_at present
 ```
 
 ### `usersListResponse.js`
 
 ```js
-const list = require('./usersListResponse');
+const usersList = require('./usersListResponse');
+usersList.assertNotEmpty(res);                          // users[] is a non-empty array
+usersList.assertItemsHaveNoField(res, 'access_token');  // no list item exposes the field (own-property check)
+```
 
-list.getUsers(res)       // res.data.users array
-list.getPage(res)        // res.data.page
-list.getPerPage(res)     // res.data.per_page
-list.getTotalPages(res)  // res.data.total_pages
-list.assertNotEmpty(res) // throws if users array is empty
+### `mailboxResponse.js`
+
+```js
+const mailboxResponse = require('./mailboxResponse');
+mailboxResponse.assertListItemsHaveNoFullBody(res);
+// every messages[] item has body_preview and none of body / html_body / headers
+// (a substring check cannot express this — "body_preview" contains "body")
 ```
 
 ### `errorResponse.js`
 
-```js
-const err = require('./errorResponse');
+Standard envelope: `{ success, error: { code, message, details, field, validation }, timestamp, request_id }`
 
-err.getCode(res)        // res.data.error.code
-err.getMessage(res)     // res.data.error.message
-err.getDetails(res)     // res.data.error.details
-err.getField(res)       // res.data.error.field
-err.getValidation(res)  // res.data.error.validation array
-err.getRequestId(res)   // res.data.request_id
-err.assertCode(res, 'VALIDATION_ERROR')  // throws if code doesn't match
+```js
+const errorResponse = require('./errorResponse');
+errorResponse.assertCode(res, 'VALIDATION_ERROR');  // res.data.error.code
+errorResponse.assertHasRequestId(res);              // non-empty res.data.request_id
+```
+
+> `GET /auth/basic` does **not** use this envelope (`{ error: "Unauthorized", message }`) — assert its fields with the generic `Assert field … equals …` step.
+
+---
+
+## `utils/jsonPath.js`
+
+Not a model, but the foundation of every typed body check:
+
+```js
+const { getPath, hasPath } = require('../utils/jsonPath');
+getPath(body, 'metadata.role');      // 'user' | undefined — never throws
+getPath(body, 'messages.0.subject'); // array index segments work
+hasPath(body, 'profile.bio');        // true only if every segment is an OWN property (Object.hasOwn)
+hasPath(body, 'access_token');       // false → the field is genuinely absent, not merely null
 ```

@@ -2,10 +2,11 @@
 
 ## `.env` File
 
+`.env` is **git-ignored** — create it in the project root (the defaults below are also the code defaults, so the framework runs without it).
+
 ```
 BASE_URL=https://www.play-qa.com
-CONNECTION_TIMEOUT=20000
-SOCKET_TIMEOUT=20000
+REQUEST_TIMEOUT=20000
 ```
 
 All values can be overridden by environment variables set in the shell or CI.
@@ -17,8 +18,7 @@ All values can be overridden by environment variables set in the shell or CI.
 | Variable | Default | Description |
 |---|---|---|
 | `BASE_URL` | `https://www.play-qa.com` | API base URL for all requests |
-| `CONNECTION_TIMEOUT` | `20000` | axios timeout in milliseconds (controls both connect and read) |
-| `SOCKET_TIMEOUT` | `20000` | Alias used in `config.js` as `socketTimeout` — passed to `axios.create({ timeout })` |
+| `REQUEST_TIMEOUT` | `20000` | Single axios deadline in ms (connect + response). axios has no separate connect timeout, so there is deliberately only one variable |
 
 ---
 
@@ -30,8 +30,8 @@ require('dotenv').config();
 
 module.exports = {
   baseUrl: process.env.BASE_URL || 'https://www.play-qa.com',
-  connectionTimeout: parseInt(process.env.CONNECTION_TIMEOUT || '20000'),
-  socketTimeout: parseInt(process.env.SOCKET_TIMEOUT || '20000'),
+  // axios exposes a single deadline (connect + response) — there is no separate connect timeout.
+  requestTimeout: parseInt(process.env.REQUEST_TIMEOUT || '20000', 10),
 };
 ```
 
@@ -47,7 +47,7 @@ module.exports = {
 module.exports = {
   default: {
     paths: ['features/**/*.feature'],
-    require: ['src/steps/**/*.js'],
+    require: ['src/steps/**/*.js', 'node_modules/allure-cucumberjs/dist/cjs/index.js'],
     format: [
       'progress',
       'allure-cucumberjs/reporter',
@@ -63,7 +63,7 @@ module.exports = {
 | Option | Value | Why |
 |---|---|---|
 | `paths` | `features/**/*.feature` | Picks up all feature files recursively |
-| `require` | `src/steps/**/*.js` | Loads all step definitions |
+| `require` | steps + `allure-cucumberjs` | Loads all step definitions; the Allure entry registers the runtime so `step()` / `attachment()` work inside steps |
 | `parallel` | `1` | Single-threaded — required for shared `ScenarioContext` |
 | `tags` | `@Run and not ...` | Excludes skipped/broken/placeholder scenarios by default |
 
@@ -74,13 +74,22 @@ npx cucumber-js --tags "@Smoke"
 
 ---
 
+## `allure.config.js`
+
+```js
+module.exports = { plugins: ['awesome'] };
+```
+Selects the Allure 3 "Awesome" UI for `npx allure generate`.
+
+---
+
 ## `allure-results/categories.json`
 
-This file is committed to the repo and must be present in `allure-results/` when generating the HTML report. The `.gitignore` excludes `allure-results/*.json` but has an explicit exception:
+This file is committed to the repo and must be present in `allure-results/` when generating the HTML report. `.gitignore` excludes everything in `allure-results/` except it:
 
 ```
-allure-results/*.json
+allure-results/*
 !allure-results/categories.json
 ```
 
-This means generated result files are never committed, but the categories config always is.
+Generated result files are never committed, but the categories config always is. Note that `docs/`, `reports/` and `.env` are git-ignored as well.

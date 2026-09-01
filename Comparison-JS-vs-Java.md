@@ -16,10 +16,11 @@ This page documents the key differences between **play-api-js** (this project) a
 | Lombok `@Builder @Data` | Factory functions | Request model builders |
 | `@JsonInclude(NON_NULL)` | `JSON.parse(JSON.stringify(obj))` | Strips undefined/null fields |
 | Allure Cucumber7 JVM | `allure-cucumberjs` ^3 | Report formatter |
-| AspectJ `@Step` | `allure.step(name, fn)` | Step wrapping |
+| AspectJ `@Step` | `step(name, fn)` + awaited `attachment()` from `allure-js-commons` | One sub-step per HTTP call |
 | PropertyHandler | `dotenv` + `process.env` | Config loading |
 | `mvn allure:report` (Java CLI) | `allure generate` (pure JS CLI, no Java needed) | Report generation |
 | `ScenarioContext.java` | `scenarioContext.js` | Shared state module |
+| Typed DTOs (`CreateUserResp`, `ErrorResp`, …) + `Convert … to X` steps | `utils/jsonPath` + generic `Assert field …` steps + `assert*` model helpers | JS keeps responses raw and asserts by dotted path |
 
 ---
 
@@ -58,17 +59,23 @@ Rest Assured never throws on HTTP errors — you always get a `Response` object.
 ### Test Count
 | | Java | JavaScript |
 |---|---|---|
-| Feature files | 12 | 16 |
-| Scenarios | ~124 | ~128 |
-| Endpoints covered | 12 | 18 |
+| Feature files | 17 | 18 |
+| Scenarios (outlines expanded) | ~147 | 181 |
+| Endpoints covered | 18 | 19 |
 
-The JS version adds Basic Auth and reCAPTCHA coverage that the Java version doesn't have, plus additional mail service scenarios.
+Both frameworks share the same scenario set (incl. `TokenSecurityTests`); the JS version additionally covers `GET /auth/basic` (`BasicAuthTests.feature`) and carries a few more boundary rows. Neither covers `POST /verify-recaptcha`.
+
+### Step Phrasing
+Java uses typed-DTO steps (`Convert create user response "resp" to CreateUserResp and save as "created"`, `Save field id from CreateUserResp "created" as "userId"`). JS uses generic, response-based steps (`Extract "id" from "createRes" and save as "userId"`, `Assert error code is "X" in response "Y"`). Do not port Java step names verbatim.
+
+### Raw Authorization headers
+Both have `… with raw auth header "…"` steps. In JS the value goes through axios, which trims surrounding whitespace, so `"Bearer "` is sent as `"Bearer"` — the server strips optional whitespace anyway (RFC 7230), so the outcome (`INVALID_TOKEN_FORMAT`) is identical.
 
 ---
 
 ## What Was Intentionally Preserved
 
-1. **Gherkin step vocabulary** — steps read identically between both frameworks
+1. **Gherkin scenario set** — the same scenarios and expected `error.code`s (step phrasing differs, see above)
 2. **`_g` / `_l` context scoping** — same convention, same passthrough behavior
 3. **Rate-limit pacing** as `Before` hooks, not retries
 4. **Allure label hierarchy** — same Epic/Suite/SubSuite/Story structure

@@ -39,7 +39,7 @@ These tags are read by `allure-cucumberjs` and control how results are organized
 |---|---|---|
 | `@allure.label.epic:X` | Behaviors → Epic | `User_Lifecycle`, `Authentication`, `Mail_Service`, `System` |
 | `@allure.label.suite:X` | Suites → Suite | `User_Management`, `Authentication`, `Mail_Service`, `Health_Check` |
-| `@allure.label.subSuite:X` | Suites → SubSuite | `Create_User`, `Login`, `Mailbox_Create`, etc. |
+| `@allure.label.subSuite:X` | Suites → SubSuite | `Create_User`, `Login`, `Token_Security`, `Basic_Auth`, `Mailbox_Create`, etc. |
 | `@allure.label.story:X` | Stories | `Positive_Scenario`, `Negative_Scenario`, `End_to_End_Flow` |
 
 ### Severity
@@ -58,6 +58,7 @@ These tags are read by `allure-cucumberjs` and control how results are organized
 
 | Epic | Suite | SubSuite | Feature file |
 |---|---|---|---|
+<!-- Token_Security is epic Authentication but suite User_Management so it inherits the 2 s create-user pacing hook -->
 | User_Lifecycle | User_Management | Create_User | CreateUserTests.feature |
 | User_Lifecycle | User_Management | Get_User | GetUserTests.feature |
 | User_Lifecycle | User_Management | List_Users | ListUsersTests.feature |
@@ -68,6 +69,8 @@ These tags are read by `allure-cucumberjs` and control how results are organized
 | User_Lifecycle | User_Management | Options | OptionsTests.feature |
 | Authentication | Authentication | Login | LoginTests.feature |
 | Authentication | Authentication | Logout | LogoutTests.feature |
+| Authentication | Authentication | Basic_Auth | BasicAuthTests.feature |
+| Authentication | **User_Management** | Token_Security | TokenSecurityTests.feature |
 | System | Health_Check | Availability | HealthTests.feature |
 | Mail_Service | Mail_Service | Mailbox_Create | MailboxCreateTests.feature |
 | Mail_Service | Mail_Service | Mailbox_Get | MailboxGetTests.feature |

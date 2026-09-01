@@ -86,21 +86,31 @@ Every HTTP call creates an expandable Allure sub-step nested inside the Cucumber
     📎 Response Body  (JSON)
 ```
 
-This is implemented in `restClient.js` using `allure-js-commons` `step()` and `attachment()`:
+This is implemented once in `restClient.js` — every verb goes through `request()`:
 
 ```js
 const { step, attachment } = require('allure-js-commons');
 
-return step(`POST ${path}`, async (ctx) => {
-  ctx.parameter('path', path);
-  ctx.parameter('body', JSON.stringify(body));
-  attachment('Request Body', JSON.stringify(body, null, 2), 'application/json');
-  const response = await client.post(path, body, { headers });
-  ctx.parameter('status', String(response.status));
-  attachment('Response Body', JSON.stringify(response.data, null, 2), 'application/json');
-  return response;
-});
+async function request(method, path, { body, params, headers } = {}) {
+  return step(`${method} ${path}`, async (ctx) => {
+    ctx.parameter('path', path);
+    if (params && Object.keys(params).length > 0) ctx.parameter('params', JSON.stringify(params));
+    if (headers && Object.keys(headers).length > 0) ctx.parameter('headers', JSON.stringify(headers));
+    if (body !== undefined && body !== null) {
+      ctx.parameter('body', JSON.stringify(body));
+      await attachment('Request Body', JSON.stringify(body, null, 2), 'application/json');
+    }
+    const response = await client.request({ method, url: path, data: body, params, headers });
+    ctx.parameter('status', String(response.status));
+    if (response.data) {
+      await attachment('Response Body', JSON.stringify(response.data, null, 2), 'application/json');
+    }
+    return response;
+  });
+}
 ```
+
+> **`await attachment(...)` is mandatory.** `attachment()` is async in allure-js-commons v3; an un-awaited call can complete after the step has closed and breaks the *next* scenario's Before hook with "Cannot attach when a step/hook is not running" (the scenario then shows as `skipped`).
 
 > `ctx.parameter()` is the step-context API — it adds parameters directly to the current sub-step (not the test level). `attachment()` attaches a named file visible inside that sub-step.
 
