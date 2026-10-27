@@ -122,7 +122,7 @@ The **epic** tag also selects the CI matrix job, and the Allure report groups by
 ```bash
 npx cucumber-js --tags "@Run and @allure.label.epic:Chaos_Engineering"   # one epic
 npx cucumber-js --tags "@Run and @allure.label.subSuite:JWT_Refresh"     # one feature file (each has its own subSuite)
-npx cucumber-js --name "Capture a HEAD request"                          # scenarios by name
+npx cucumber-js --name "HEAD is captured"                                # scenarios by name (substring)
 npx cucumber-js --tags "@Smoke"                                          # smoke
 ```
 
