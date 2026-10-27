@@ -1,83 +1,52 @@
 # CI/CD
 
-## GitHub Actions Workflow
-
 File: `.github/workflows/test.yml`
 
-### Triggers
+## Triggers
 
-| Trigger | Condition |
+| Trigger | When |
 |---|---|
-| `push` | Branches `main` and `develop` |
-| `pull_request` | Target branch `main` |
-| `schedule` | Daily at 08:00 UTC (`0 8 * * *`) |
-| `workflow_dispatch` | Manual run with optional `tags` input |
-
-### Manual Run
-
-In the GitHub Actions UI you can trigger a run with a custom tag filter:
-
-```
-tags: @Smoke
-tags: @allure.label.subSuite:Login
-tags: @Run and @Flow
-```
-
-Default when not specified: `@Run`
-
----
+| `push` | `main`, `develop` |
+| `pull_request` | targeting `main` (retargeting a PR does not trigger it — push, or close and reopen) |
+| `schedule` | daily at 08:00 UTC |
+| `workflow_dispatch` | manual, with an optional Cucumber tag expression (combined with each job's epics) |
 
 ## Jobs
 
-### `test` job (ubuntu-latest)
+```
+lint ──┬──▶ test × 6 (epic groups, in parallel) ──▶ report ──▶ GitHub Pages (main only)
+spec-drift (independent)
+```
 
-| Step | What it does |
+| Job | What it does |
 |---|---|
-| `actions/checkout@v4` | Checks out the repo |
-| `actions/setup-node@v4` | Installs Node.js 20, caches npm |
-| `npm ci` | Clean install from `package-lock.json` |
-| **Run tests** | `BASE_URL=... npx cucumber-js --tags "$TAG"` |
-| **Generate Allure report** | `npx allure generate allure-results -o allure-report` — always runs, even on failure; uses **Awesome UI** via `allure.config.js` |
-| **Upload allure-results** | Uploads raw JSON results as artifact `allure-results-<run_number>` — 30 day retention |
-| **Prepare deploy directory** | Copies report into `deploy-root/<run_number>/` and `deploy-root/latest/` |
-| **Deploy to GitHub Pages** | Single `gh-pages` push covering both `/<run_number>/` and `/latest/` — only on `main` push |
+| **lint** | `npm run test:dry` (every step defined, none ambiguous — offline) and a guard that **every `@allure.label.epic:` in the features appears in the matrix** |
+| **spec-drift** | `npm run spec:drift` — live Swagger vs `spec/openapi.json`. Does not block the tests, but fails the workflow so a spec change is noticed |
+| **test** ×6 | one job per epic group, `npx cucumber-js --tags "(<filter>) and (<epics>)"`, uploads `allure-results-<group>-<attempt>` |
+| **report** | merges every `allure-results-*` artifact (every attempt — after "Re-run failed jobs" the passing groups keep their attempt-1 results), enforces **`spec:coverage --min 100`** on default runs, generates the Allure report, deploys `/<run-number>/` and `/latest/` on `main` |
 
-### Permissions
+## The Matrix
 
-```yaml
-permissions:
-  contents: write   # needed to push to gh-pages
-  pages: write
-  id-token: write
-```
+One runner = one IP = its own server-side rate-limit buckets, so the epics run side by side without draining each other's buckets:
 
----
-
-## Environment Variables in CI
-
-Set `BASE_URL` as a repository variable (`Settings → Variables → Actions`):
-
-| Variable | Purpose | Default |
+| Group | Epics | First run (2026-10-26) |
 |---|---|---|
-| `BASE_URL` | API base URL | `https://www.play-qa.com` |
+| auth | Authentication | 6m54s — the long pole (`/login`, `/jwt/login` at 12.5 s) |
+| webhooks | Webhooks | 3m57s |
+| files | File_Storage | 3m27s |
+| users | User_Lifecycle | 2m09s |
+| mail-bugs-chaos | Mail_Service, Bug_Hunting, Chaos_Engineering | 2m07s |
+| admin-challenges-system | Administration, Challenges, System | 1m42s |
 
-No secrets are required — the API under test has no authentication for read operations.
+Whole workflow: **≈ 8 min wall time** instead of ≈ 21–23 min serially.
 
----
+## Spec Tools
 
-## Artifact Retention
+| Command | What it answers |
+|---|---|
+| `npm run spec:drift` | Did the API team change the spec? Prints `+` new / `-` removed operations and `~` changed response codes vs the snapshot; exit 1 on drift. `-- --update` accepts the live spec as the new snapshot — then update features and contracts for every reported line |
+| `npm run spec:coverage` | Which operations did the last run call? Reads the Allure sub-step names (`METHOD /api/v1/<path>`, `WebSocket connect …`) from `allure-results/`, maps each onto the spec's path templates (the most specific template wins: `/chaos/redirect/done` counts for `…/done`, not `…/{n}`), prints `NOT CALLED …` lines and `79/79 spec operations called (100.0 %)`. `-- --min 100` exits 1 below the threshold |
 
-Raw `allure-results/` JSON files are archived as GitHub Actions artifacts for 30 days. This allows:
-- Downloading results for local report generation
-- Combining results from multiple runs (Allure history feature)
-- Debugging failed scenarios by inspecting raw JSON
+## Configuration
 
----
-
-## Badge
-
-Add this to your README to show the live CI status:
-
-```markdown
-[![API Tests — play-qa.com](https://github.com/romasky/play-api-js/workflows/API%20Tests%20%E2%80%94%20play-qa.com/badge.svg)](https://github.com/romasky/play-api-js/actions)
-```
+Repository variable `BASE_URL` (Settings → Variables → Actions) overrides the default `https://www.play-qa.com`. No secrets are needed: the suite creates its own users, admins and inboxes.

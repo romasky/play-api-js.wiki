@@ -1,95 +1,54 @@
 # Configuration Reference
 
-## `.env` File
-
-`.env` is **git-ignored** — create it in the project root (the defaults below are also the code defaults, so the framework runs without it).
-
-```
-BASE_URL=https://www.play-qa.com
-REQUEST_TIMEOUT=20000
-```
-
-All values can be overridden by environment variables set in the shell or CI.
-
----
-
-## Variables
+## Environment (`.env`, git-ignored — optional)
 
 | Variable | Default | Description |
 |---|---|---|
-| `BASE_URL` | `https://www.play-qa.com` | API base URL for all requests |
-| `REQUEST_TIMEOUT` | `20000` | Single axios deadline in ms (connect + response). axios has no separate connect timeout, so there is deliberately only one variable |
+| `BASE_URL` | `https://www.play-qa.com` | API origin (the client appends `/api/v1/…` from `src/http/paths.js`) |
+| `REQUEST_TIMEOUT` | `20000` | Hard per-request deadline in ms (connect + response). Timeout scenarios pass their own shorter deadline |
+| `ADMIN_SEED_CODE` | `play-qa-admin` | Seed code for `POST /users/create-admin` — published on purpose in the play-qa.com UI; override for other deployments |
 
----
+`src/config/config.js` loads `.env` with dotenv; variables already set in the shell or CI win.
 
-## How Config is Loaded
-
-`src/config/config.js`:
-```js
-require('dotenv').config();
-
-module.exports = {
-  baseUrl: process.env.BASE_URL || 'https://www.play-qa.com',
-  // axios exposes a single deadline (connect + response) — there is no separate connect timeout.
-  requestTimeout: parseInt(process.env.REQUEST_TIMEOUT || '20000', 10),
-};
-```
-
-`dotenv` loads `.env` first, but environment variables already set in the shell take precedence. This means:
-- CI secrets / repo variables override `.env` automatically
-- Local overrides: `BASE_URL=http://localhost:8080 npm test`
-
----
-
-## `cucumber.js` Config
+## `cucumber.js`
 
 ```js
 module.exports = {
   default: {
     paths: ['features/**/*.feature'],
-    require: ['src/steps/**/*.js', 'node_modules/allure-cucumberjs/dist/cjs/index.js'],
-    format: [
-      'progress',
-      'allure-cucumberjs/reporter',
-      'json:reports/cucumber-report.json',
-      'html:reports/cucumber-report.html',
-    ],
+    require: ['src/support/**/*.js', 'src/steps/**/*.js', 'node_modules/allure-cucumberjs/dist/cjs/index.js'],
+    format: ['progress', 'allure-cucumberjs/reporter', 'json:reports/cucumber-report.json', 'html:reports/cucumber-report.html'],
     tags: '@Run and not @Ignore and not @Bug and not @NotImplemented',
+    // keep 1: rate limits are per IP and paced in-process (src/http/throttle.js); scale via the CI matrix
     parallel: 1,
   },
 };
 ```
 
-| Option | Value | Why |
-|---|---|---|
-| `paths` | `features/**/*.feature` | Picks up all feature files recursively |
-| `require` | steps + `allure-cucumberjs` | Loads all step definitions; the Allure entry registers the runtime so `step()` / `attachment()` work inside steps |
-| `parallel` | `1` | Single-threaded — required for shared `ScenarioContext` |
-| `tags` | `@Run and not ...` | Excludes skipped/broken/placeholder scenarios by default |
+| Option | Why |
+|---|---|
+| `require` order | `src/support/` first: the World, the hooks and the failure wrapper must exist before any step registers |
+| `parallel: 1` | a second worker would pace the shared per-IP buckets independently and drain them |
+| `tags` | the default selection; a CLI `--tags` replaces it |
+| `format` | a CLI `--format` **replaces** this list — add `--format allure-cucumberjs/reporter` when you still want Allure results |
 
-To override the tag filter at runtime:
-```bash
-npx cucumber-js --tags "@Smoke"
-```
+Step timeout: 60 s by default (`setDefaultTimeout` in `src/support/hooks.js`); the cleanup `After` hook has 120 s.
 
----
+## `allurerc.mjs`
 
-## `allure.config.js`
+Allure 3 configuration — report name, `groupBy: ['epic', 'feature']`, environment variables, the GitHub CI link and the failure categories. See [Allure Reporting](Allure-Reporting). (Allure 3 reads `allurerc.*` only.)
 
-```js
-module.exports = { plugins: ['awesome'] };
-```
-Selects the Allure 3 "Awesome" UI for `npx allure generate`.
+## `spec/openapi.json`
 
----
+The Swagger 2.0 snapshot (79 operations) that expectations, contracts and the coverage tool are written against. Refresh with `npm run spec:drift -- --update` — then review every changed operation.
 
-## `allure-results/categories.json`
+## `package.json`
 
-This file is committed to the repo and must be present in `allure-results/` when generating the HTML report. `.gitignore` excludes everything in `allure-results/` except it:
+| Script | Runs |
+|---|---|
+| `test` / `test:smoke` / `test:dry` | the suite / `@Smoke` / offline step check |
+| `spec:drift` / `spec:coverage` | the spec tools ([CI/CD](CI-CD#spec-tools)) |
+| `docs:steps` | regenerates the [Step Definitions Reference](Step-Definitions-Reference) |
+| `allure:generate` / `allure:open` | the HTML report |
 
-```
-allure-results/*
-!allure-results/categories.json
-```
-
-Generated result files are never committed, but the categories config always is. Note that `docs/`, `reports/` and `.env` are git-ignored as well.
+`engines.node` is `>=22`.

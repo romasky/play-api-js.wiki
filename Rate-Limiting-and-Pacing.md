@@ -1,60 +1,42 @@
 # Rate Limiting & Pacing
 
-## Server-Side Rate Limits
+## Server-side limits
 
-The play-qa.com API enforces three rate limiters:
+play-qa.com runs a **token bucket per endpoint per IP**. No 429 response carries `Retry-After` or `X-RateLimit-*`, so the intervals below come from the limiter configuration (verified live 2026-10-26).
 
-| Limiter | Scope | Rate | Burst | Response on exceed |
-|---|---|---|---|---|
-| **GlobalRateLimiter** | All routes, per IP | 10 req/s | 20 | 429 `RATE_LIMIT_EXCEEDED` |
-| **LoginRateLimiter** | POST `/login`, per IP | 5 req/min | 5 | 429 `RATE_LIMIT_EXCEEDED` |
-| **CreateUserRateLimiter** | POST `/users/create`, per IP | ~100/min (Nginx zone) | 100 | 404 (not 429!) |
+| Bucket | Endpoints | Refill / burst | Min interval |
+|---|---|---|---|
+| create-user | `POST /users/create`, `POST /users/create-admin`, `POST /challenges/{id}/start` (creates a sandbox user) | 1 / 600 ms, 100 | 0.7 s |
+| login | `POST /login` | 1 / 12 s, 5 | 12.5 s |
+| jwt-login | `POST /jwt/login` — every call counts, 400s too | 1 / 12 s, 5 | 12.5 s |
+| jwt-decode | `POST /jwt/decode` | 1 / 2 s, 10 | 2.1 s |
+| upload / inbox | `POST /files/upload`, `POST /webhooks/inbox` (+ max 20 active inboxes per IP) | 10 / min, 5 | 6.1 s |
+| store / bug report | `POST /store/login`, `POST /bug-reports` (400s count) | 30 / min, 10 | 2.1 s |
+| global | everything | 10 / s, 20 | — |
 
-> **Important:** The create-user Nginx zone returns **404**, not 429, when exceeded. This is intentional QA behavior — tests should detect it as unexpected.
+## Pacing, never retry
 
----
-
-## Pacing Strategy
-
-The framework uses **pre-emptive sleeping** in `Before` hooks. There is no retry-on-429 logic anywhere. If the API is under load and the sleep is insufficient, the test will fail — which is the correct behavior.
-
-### Hooks in `accountsSteps.js`
+`src/http/throttle.js` is called by `client.request()` before every request. If the previous call to the same bucket was less than its interval ago, it sleeps the remainder. **Consuming no faster than the refill rate can never drain a bucket**, whatever an earlier run left behind — and scenarios that never touch a limited endpoint never wait.
 
 ```js
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// Paces all User Management scenarios: 2s between each
-Before({ tags: '@allure.label.suite:User_Management' }, async function () {
-  await sleep(2000);
-});
-
-// Paces Login scenarios: 13s between each (5 req/min = 1 per 12s + 1s buffer)
-Before({ tags: '@allure.label.subSuite:Login', timeout: 15000 }, async function () {
-  await sleep(13000);
-});
+// [method, path regex (end-anchored), bucket name, minimum ms between two calls]
+['POST', exactly(paths.LOGIN),  'login',      12500],
+['POST', /\/jwt\/login$/,       'jwt-login',  12500],
+['POST', /\/files\/upload$/,    'file-upload', 6100],
+// …
 ```
 
-### Why Tag-Based Hooks?
+The slot is reserved **before** sleeping, so two callers queue behind each other instead of both passing the check. There is no retry-on-429 anywhere and no 429 scenario: draining a shared per-IP bucket on purpose would break every other scenario on that IP.
 
-Cucumber-JS `Before` hooks with tag expressions match Feature-level tags (inherited by all child scenarios). This means:
-- Setting `@allure.label.suite:User_Management` once on the Feature header automatically applies the 2s sleep to every scenario in that file
-- No need to add pacing tags to individual scenarios
-- `TokenSecurityTests.feature` deliberately uses `@allure.label.suite:User_Management` (even though its epic is `Authentication`) so its create-user calls inherit the 2 s pacing
-- The Login hook declares `timeout: 15000` — Cucumber's default hook timeout (5 s) is shorter than the 13 s sleep
+This replaced the old tag-based `Before` hooks (2 s before every user scenario, 13 s before every login scenario): on the original 18 files the run went from 8m38s to 4m36s, and the "Cannot attach when a step/hook is not running" flake those long hooks hosted disappeared.
 
----
+## Consequences
 
-## Adjusting Pacing
+- **`parallel: 1`.** The buckets are per IP but the throttle is per process: a second worker would pace independently and drain the bucket. Scale through the [CI matrix](CI-CD) instead — one runner = one IP = its own buckets.
+- **60 s step timeout** (`setDefaultTimeout` in `src/support/hooks.js`): one `/login` may wait 12.5 s, far beyond Cucumber's default 5 s. A step with several throttled calls needs its own `{ timeout }`.
+- **One JWT pair per run** (`a shared JWT session`) keeps the 5-a-minute `/jwt/login` bucket out of most JWT scenarios.
+- **Authentication is the long pole** in CI (≈ 7 min of the ≈ 8 min wall time) — it is all `/login` and `/jwt/login`.
 
-If you hit rate limits in CI (e.g., shared IP on GitHub Actions runners):
+## Adding a limited endpoint
 
-1. Increase the sleep values in `src/steps/accountsSteps.js`
-2. Or set `DISABLE_RATE_LIMIT=true` on the server (if you control it)
-
-If running locally against a private instance without rate limiting, you can remove the `Before` hooks entirely for faster runs.
-
----
-
-## Global Rate Limit
-
-The 10 req/s global limit applies to all routes. With `parallel: 1` and sequential test execution, this is rarely hit under normal conditions. If you observe random 429s on non-login/non-create endpoints, add a small global sleep or reduce the per-scenario sleep target.
+Add a row to `BUCKETS` with the bucket's refill period plus a small margin. Endpoints known to share a server-side bucket share a name (`create-user` covers three); uploads / inboxes and store logins / bug reports are paced under separate names — each pair is never exercised from one runner at the same time.

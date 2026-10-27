@@ -1,79 +1,87 @@
 # Tag Reference
 
-Tags appear at the Feature level (inherited by all scenarios) and/or the Scenario level.
-
----
+Tags appear on the Feature (inherited by every scenario) and/or on the Scenario.
 
 ## Execution Tags
 
-These tags control whether a scenario runs under the default tag filter:
-`@Run and not @Ignore and not @Bug and not @NotImplemented`
+The default filter (`cucumber.js`) is `@Run and not @Ignore and not @Bug and not @NotImplemented`.
 
-| Tag | Meaning | CI behavior |
+| Tag | Meaning | Default run |
 |---|---|---|
-| `@Run` | Include in standard run | ✅ Runs |
-| `@Ignore` | Intentionally skipped | ❌ Excluded |
-| `@Bug` | Known failing — tracked | ❌ Excluded |
-| `@NotImplemented` | Placeholder scenario | ❌ Excluded |
-
----
+| `@Run` | include in the standard run | ✅ |
+| `@Ignore` | intentionally skipped | ❌ |
+| `@Bug` | known failing, tracked | ❌ |
+| `@NotImplemented` | placeholder | ❌ |
 
 ## Test Type Tags
 
 | Tag | Meaning |
 |---|---|
-| `@Smoke` | Critical path — the minimum set to validate the API is working |
-| `@Positive` | Happy path — valid inputs, expected 2xx responses |
-| `@Negative` | Error paths — invalid inputs, auth failures, 4xx responses |
-| `@Flow` | Multi-step end-to-end scenario — creates, uses, and cleans up resources |
-
----
+| `@Smoke` | critical path — the minimum set that proves the API works |
+| `@Positive` | happy path, 2xx |
+| `@Negative` | error path — asserts status **and** `error.code` |
+| `@Flow` | multi-step end to end |
 
 ## Allure Label Tags
 
-These tags are read by `allure-cucumberjs` and control how results are organized in the Allure report.
-
-### Report Hierarchy
-
-| Tag | Allure panel | Example value |
+| Tag | Used for | Values |
 |---|---|---|
-| `@allure.label.epic:X` | Behaviors → Epic | `User_Lifecycle`, `Authentication`, `Mail_Service`, `System` |
-| `@allure.label.suite:X` | Suites → Suite | `User_Management`, `Authentication`, `Mail_Service`, `Health_Check` |
-| `@allure.label.subSuite:X` | Suites → SubSuite | `Create_User`, `Login`, `Token_Security`, `Basic_Auth`, `Mailbox_Create`, etc. |
-| `@allure.label.story:X` | Stories | `Positive_Scenario`, `Negative_Scenario`, `End_to_End_Flow` |
+| `@allure.label.epic:X` | report grouping (epic → feature) **and the CI matrix job** | the 10 epics below |
+| `@allure.label.suite:X` | Suites label | e.g. `User_Management`, `Authentication`, `Chaos_Engineering` |
+| `@allure.label.subSuite:X` | one per feature file | e.g. `Create_User`, `JWT_Refresh`, `Webhook_Capture` |
+| `@allure.label.story:X` | scenario kind | `Positive_Scenario`, `Negative_Scenario`, `End_to_End_Flow` |
+| `@allure.label.severity:X` | importance | `critical`, `normal`, `minor` |
 
-### Severity
-
-| Tag | Meaning |
-|---|---|
-| `@allure.label.severity:critical` | Must-pass — failure blocks release |
-| `@allure.label.severity:normal` | Standard importance |
-| `@allure.label.severity:minor` | Nice to have |
-
-> **Note:** `allure-cucumberjs` derives the Suite name from the **`Feature:` name** in the Gherkin file. The `@allure.label.suite:X` tag adds an extra label entry but the Feature name controls the Suites tree. Use descriptive Feature names like `Create User`, not paths.
-
----
+> A new epic must also be added to a job in `.github/workflows/test.yml` — the lint job fails otherwise, because a missing epic would silently drop its scenarios from CI.
 
 ## All Epic / Suite / SubSuite Combinations
 
 | Epic | Suite | SubSuite | Feature file |
 |---|---|---|---|
-<!-- Token_Security is epic Authentication but suite User_Management so it inherits the 2 s create-user pacing hook -->
 | User_Lifecycle | User_Management | Create_User | CreateUserTests.feature |
-| User_Lifecycle | User_Management | Get_User | GetUserTests.feature |
-| User_Lifecycle | User_Management | List_Users | ListUsersTests.feature |
-| User_Lifecycle | User_Management | User_Exists | UserExistsTests.feature |
-| User_Lifecycle | User_Management | Update_User | UpdateUserTests.feature |
-| User_Lifecycle | User_Management | Patch_User | PatchUserTests.feature |
 | User_Lifecycle | User_Management | Delete_User | DeleteUserTests.feature |
+| User_Lifecycle | User_Management | Get_User | GetUserTests.feature |
+| User_Lifecycle | User_Management | List_Users_Query | ListUsersQueryTests.feature |
+| User_Lifecycle | User_Management | List_Users | ListUsersTests.feature |
+| User_Lifecycle | User_Management | Optional_Auth_Reads | OptionalAuthReadTests.feature |
 | User_Lifecycle | User_Management | Options | OptionsTests.feature |
+| User_Lifecycle | User_Management | Patch_User | PatchUserTests.feature |
+| User_Lifecycle | User_Management | Update_User | UpdateUserTests.feature |
+| User_Lifecycle | User_Management | User_Exists | UserExistsTests.feature |
+| Authentication | Authentication | Basic_Auth | BasicAuthTests.feature |
+| Authentication | Authentication | JWT_Decode | JwtDecodeTests.feature |
+| Authentication | Authentication | JWT_Login | JwtLoginTests.feature |
+| Authentication | Authentication | JWT_Me | JwtMeTests.feature |
+| Authentication | Authentication | JWT_Refresh | JwtRefreshTests.feature |
 | Authentication | Authentication | Login | LoginTests.feature |
 | Authentication | Authentication | Logout | LogoutTests.feature |
-| Authentication | Authentication | Basic_Auth | BasicAuthTests.feature |
+| Authentication | Authentication | Store_Login | StoreLoginTests.feature |
 | Authentication | **User_Management** | Token_Security | TokenSecurityTests.feature |
-| System | Health_Check | Availability | HealthTests.feature |
+| Administration | Administration | Admin_Endpoints | AdminTests.feature |
+| Administration | Administration | Create_Admin | CreateAdminTests.feature |
 | Mail_Service | Mail_Service | Mailbox_Create | MailboxCreateTests.feature |
-| Mail_Service | Mail_Service | Mailbox_Get | MailboxGetTests.feature |
 | Mail_Service | Mail_Service | Mailbox_Delete | MailboxDeleteTests.feature |
-| Mail_Service | Mail_Service | Mail_Send | MailSendTests.feature |
+| Mail_Service | Mail_Service | Mailbox_Get | MailboxGetTests.feature |
 | Mail_Service | Mail_Service | Mail_Messages | MailMessagesTests.feature |
+| Mail_Service | Mail_Service | Mail_Send | MailSendTests.feature |
+| Mail_Service | Mail_Service | Mail_Send_To | MailSendToTests.feature |
+| File_Storage | File_Storage | File_Access | FileAccessTests.feature |
+| File_Storage | File_Storage | File_Upload | FileUploadTests.feature |
+| Webhooks | Webhooks | Webhook_Capture | WebhookCaptureTests.feature |
+| Webhooks | Webhooks | Webhook_Inbox | WebhookInboxTests.feature |
+| Bug_Hunting | Bug_Hunting | Buggy_API | BuggyApiTests.feature |
+| Bug_Hunting | Bug_Hunting | Bug_Reports | BugReportTests.feature |
+| Chaos_Engineering | Chaos_Engineering | Chaos_Cache | ChaosCacheTests.feature |
+| Chaos_Engineering | Chaos_Engineering | Chaos_Echo | ChaosEchoTests.feature |
+| Chaos_Engineering | Chaos_Engineering | Chaos_Flaky | ChaosFlakyTests.feature |
+| Chaos_Engineering | Chaos_Engineering | Chaos_Status | ChaosStatusTests.feature |
+| Chaos_Engineering | Chaos_Engineering | Chaos_Timing | ChaosTimingTests.feature |
+| Chaos_Engineering | Chaos_Engineering | Chaos_Transport | ChaosTransportTests.feature |
+| Challenges | Challenges | Challenge_Solving | ChallengeFlowTests.feature |
+| Challenges | Challenges | Challenge_Catalog | ChallengesTests.feature |
+| System | API_Discovery | API_Documents | ApiDocsTests.feature |
+| System | Health_Check | Availability | HealthTests.feature |
+| System | Realtime | SSE_and_WebSocket | RealtimeTests.feature |
+| System | Recaptcha | Verify_Recaptcha | RecaptchaTests.feature |
+
+`TokenSecurityTests` is epic `Authentication` but suite `User_Management` — a leftover from the old create-user pacing hook; pacing is per endpoint now, so the suite label no longer has any effect on timing.

@@ -2,48 +2,47 @@
 
 ## What Is play-api-js?
 
-**play-api-js** is a BDD API test automation framework that tests the REST API of [play-qa.com](https://www.play-qa.com) — a user management and temporary mail platform designed for QA practice.
+**play-api-js** is a BDD API test automation framework for [play-qa.com](https://www.play-qa.com), a QA practice platform: user management with three authentication schemes, temporary mail with an SMTP simulator, file storage, webhooks, an intentionally buggy API, chaos endpoints, guided challenges, and streaming.
 
-It is a JavaScript port of [play-api-java](https://github.com/romasky/play-api-java), preserving the same test architecture and coverage but using the Node.js ecosystem instead of the JVM.
-
-## Goals
-
-- Provide a **complete, runnable example** of a professional API test framework in JavaScript
-- Cover all 19 testable API endpoints with positive, negative, and end-to-end scenarios (181 scenarios)
-- Guard the authentication contract: absent / empty / malformed `Authorization` headers and cross-account (IDOR) attempts must always be rejected with the documented `error.code`
-- Generate **rich Allure HTML reports** with step-level details, automatically published to GitHub Pages
-- Serve as a **QA learning reference** for BDD, test design patterns, and API testing with axios + Cucumber
+It shares its 45 feature files with [play-api-python](https://github.com/romasky/play-api-python), which is the reference implementation of the whole-Swagger suite. [play-api-java](https://github.com/romasky/play-api-java) covers the same behaviour with its own typed-DTO step vocabulary.
 
 ## What It Tests
 
-| Domain | Endpoints |
-|---|---|
-| **User Management** | Create, Get, List, Exists, Update (PUT), Patch (PATCH), Delete |
-| **Authentication** | Login, Logout, Basic Auth (`GET /auth/basic`), Token Security (auth hardening of all mutating user endpoints) |
-| **System** | Health check, OPTIONS |
-| **Mail Service** | Create mailbox, Get mailbox, Delete mailbox, List messages, Get message, Send message |
+| Epic | Endpoints | Scenarios |
+|---|---|---|
+| **User_Lifecycle** | create, get, list (limit / sort / filter / search / `Link` / `X-Total-Count`), exists, update, patch, delete, options; optional auth on reads | 189 |
+| **Authentication** | `POST /login`, logout, `GET /auth/basic`, JWT login / me / refresh / decode, store personas, token security | 128 |
+| **Administration** | `POST /users/create-admin` (seed code), `/admin/stats`, `/admin/users`, role change, admin delete | 55 |
+| **Mail_Service** | mailboxes, messages, send, the SMTP response simulator (`send-to`, 34 magic recipients) | 95 |
+| **File_Storage** | multipart upload, my files, public metadata and download, delete | 38 |
+| **Webhooks** | inboxes, capture on every method, signature verification, events | 39 |
+| **Bug_Hunting** | the permanently buggy endpoints, auto-scored bug reports | 79 |
+| **Chaos_Engineering** | conditional requests, delays and timeouts, echo, seeded flakiness, gzip, redirect chains, arbitrary status | 109 |
+| **Challenges** | catalogue, hints, start / verify with a sandbox user | 39 |
+| **System** | health, OpenAPI / Postman downloads, reCAPTCHA, SSE progress, WebSocket echo | 28 |
+| | **79 / 79 Swagger operations** | **799** |
 
-`POST /verify-recaptcha` is intentionally out of scope — it needs a live Google reCAPTCHA token.
+Deliberately **not** tested: 429 responses (they would drain the shared per-IP buckets), 503 "not configured", a real reCAPTCHA pass, the WebSocket 1009 close, a JWT `INVALID_TOKEN` with a genuine signature (needs the server secret).
 
-## Design Philosophy
+## Design Rules
 
-### 1. No Raw JSON in Steps
-Request bodies are assembled via factory functions in `src/models/*Req.js`. This mirrors the Java framework's `@Builder + @JsonInclude(NON_NULL)` pattern — undefined fields are stripped before serialization. (`… with raw body "{…}"` steps exist only for deliberately malformed payloads.)
+### 1. Every negative asserts status **and** `error.code`
+A `401` alone can pass for the wrong reason (`Bearer fake_token` → `INVALID_TOKEN`, not `MISSING_TOKEN`). Steps can send a context token, a verbatim `Authorization` value, or no header at all — see [Authorization Header Testing](Authorization-Header-Testing).
 
-### 2. Always Get a Response Object
-`axios` is configured with `validateStatus: () => true` — HTTP 4xx/5xx never throw. Every step always receives a response object to assert against, exactly like RestAssured in Java.
+### 2. Every 2xx JSON body meets its contract
+The HTTP client validates each 2xx JSON response against a JSON Schema registered for its `(method, path)`, whatever the scenario asserts afterwards. A field disappearing from `POST /mail/create` fails the request step even in a scenario that only checks the status. See [Contracts, Builders & Assertions](Contracts-Builders-and-Assertions).
 
-### 3. Typed Assertions, Not Substrings
-Body checks use dotted paths with own-property semantics (`src/utils/jsonPath.js`): `Assert field "metadata.role" equals "user"`, `Assert field "access_token" is absent`. `JSON.stringify(body).includes(...)` is never used — `"body"` would match inside `"body_preview"`.
+### 3. Typed assertions, not substrings
+Body checks use dotted paths with own-property semantics: `Assert field "metadata.role" equals "user"`, `Assert field "access_token" is absent`. `"body"` would otherwise match inside `"body_preview"`.
 
-### 4. Every Negative Asserts Status **and** `error.code`
-A `401` alone can pass for the wrong reason (`Bearer fake_token` → `INVALID_TOKEN`, not `MISSING_TOKEN`). Each negative scenario therefore asserts both the HTTP status and the documented `error.code`, and the step layer can send a request with **no** `Authorization` header or with a **verbatim** header value.
+### 4. Rate limits are paced, never retried
+The server runs a token bucket per endpoint per IP. The client waits out each bucket's refill interval before calling it again, which can never drain a bucket — see [Rate Limiting & Pacing](Rate-Limiting-and-Pacing). Scaling happens through the CI matrix: one runner = one IP.
 
-### 5. Shared Scenario Context
-A single module (`scenarioContext.js`) holds all test state. Variables can be scoped globally (`_g` suffix, shared across scenarios) or locally (per scenario). This enables cross-scenario data flows like duplicate-email tests.
+### 5. A scenario cleans up after itself
+Uploads, webhook inboxes and WebSocket sessions a scenario creates are deleted after it, pass or fail — even when the creating response breaks its contract. The server caps active webhook inboxes at 20 per IP.
 
-### 6. Rate Limiting is Pacing, Not Retry
-`Before` hooks sleep before scenarios in rate-limited suites. There is no retry-on-429 logic — failing due to rate limits exposes real capacity issues.
+### 6. The published report never carries a secret
+Webhook signing secrets (`whsec_…`) are scrubbed from every attachment, step parameter and failure message before the report reaches GitHub Pages. See [Allure Reporting](Allure-Reporting#secret-scrubbing).
 
-### 7. Single-Threaded Execution
-`parallel: 1` in `cucumber.js`. The shared `ScenarioContext` is plain object state — no thread safety needed.
+### 7. The spec is a committed snapshot
+`spec/openapi.json` is the Swagger the expectations are written against. CI compares it with the live spec (`spec:drift`) and fails the report job unless every operation was called (`spec:coverage`) — see [CI/CD](CI-CD).

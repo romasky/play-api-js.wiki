@@ -1,84 +1,57 @@
 # Authorization Header Testing
 
-The mutating user endpoints (`PUT /users/update/:id`, `PATCH /users/patch/:id`, `DELETE /users/delete/:id`, `POST /users/logout/:id`) are protected by a Bearer-token middleware that checks, **in this order**:
+## The three variants
+
+Every protected route can be called three ways — the step phrasing picks the header (`src/support/auth.js`, exposed on the World):
+
+| Gherkin phrasing | Header sent | Typical outcome |
+|---|---|---|
+| `… with token "t" …` | `Authorization: Bearer <resolved token>` (`this.bearer`) | 2xx, or 401 `INVALID_TOKEN` (unknown / revoked), or 403 `FORBIDDEN` (someone else's) |
+| `… with raw auth header "…" …` | the value **verbatim**, `${key}` interpolated (`this.rawAuth`) | 401 `INVALID_TOKEN_FORMAT` |
+| `… with no auth token …` | *(none)* (`auth.none()`) | 401 `MISSING_TOKEN` |
+
+A test that sends `Bearer fake_token` and asserts only `401` passes for the wrong reason, so **every negative scenario asserts the `error.code` too**.
+
+> axios trims surrounding whitespace from header values, and servers strip optional whitespace anyway (RFC 7230), so a raw `"Bearer "` reaches the API as `"Bearer"` — both spell `INVALID_TOKEN_FORMAT`. Gherkin also trims Examples cells, so values with significant spaces live in the step text, not a table.
+
+---
+
+## Opaque user tokens (`PUT` / `PATCH` / `DELETE` / logout on `/users/…/{id}`)
+
+The middleware checks, in order:
 
 | Step | Condition | Response |
 |---|---|---|
-| 1 | `Authorization` header missing | 401 `MISSING_TOKEN` |
-| 2 | Header present but not `Bearer <token>` (`Bearer `, `Bearer`, `Basic …`, no prefix) | 401 `INVALID_TOKEN_FORMAT` |
-| 3 | `:id` path param empty | 400 `MISSING_USER_ID` |
-| 4 | Token does not match the user / revoked on logout | 401 `INVALID_TOKEN` |
+| 1 | `Authorization` missing | 401 `MISSING_TOKEN` |
+| 2 | not `Bearer <token>` (`Bearer`, `Basic …`, no prefix, lowercase `bearer`, extra parts) | 401 `INVALID_TOKEN_FORMAT` |
+| 3 | token unknown or revoked (logout) | 401 `INVALID_TOKEN` |
+| 4 | token valid but **another user's** (since 2026-10-23) | **403 `FORBIDDEN`** — also for a missing or malformed id (never 404: a foreign token cannot probe ids) |
 
-A test that sends `Bearer fake_token` and asserts only `401` passes for the wrong reason (branch 4, not branch 1). The framework therefore exposes **three header variants** at the step layer and every negative scenario asserts the `error.code`.
+401 = the credential was not accepted; 403 = it was accepted but not permitted. `TokenSecurityTests.feature` (12 scenarios, all critical) guards these: empty `Bearer ` on every verb, a logged-out attacker against another account, a malformed-header outline, and a valid token of user B against user A (→ 403).
 
----
+## Optional auth on reads (`OptionalAuthReadTests`, 17)
 
-## The three variants
+`GET /users/get/{id}` and `GET /users/list` stay public, **but a present-and-bad `Authorization` header is rejected** — before the id and the query are even looked at: malformed → `INVALID_TOKEN_FORMAT`, unknown / revoked → `INVALID_TOKEN`. Another user's or an admin's valid token reads fine (200, never 403 on reads); only the owner sees `metadata.last_login_ip`.
 
-Implemented once in `src/steps/accountsSteps.js` and reused by every PUT / PATCH / DELETE / logout step:
+## JWT (`/jwt/*`)
 
-```js
-const auth = {
-  bearer: (tokenKey) => ({ Authorization: client.bearerHeader(ctx.str(tokenKey)) }), // normal path
-  raw:    (value)    => ({ Authorization: value }),   // sent verbatim, bypasses bearerHeader()
-  none:   ()         => ({}),                          // no Authorization header at all
-};
-```
+- Access token 900 s (or `access_ttl_seconds` 1–900), refresh token 86 400 s; the refresh token is **not single-use**, travels **in the body only** (an `Authorization` header is ignored), and every new access token gets 900 s.
+- Error ladder on `/jwt/me` and `/jwt/refresh`: format → signature → expiry → type — `INVALID_TOKEN_FORMAT`, `INVALID_SIGNATURE`, `TOKEN_EXPIRED`, `WRONG_TOKEN_TYPE`.
+- `/jwt/decode` is a public inspector: format errors are **400 `INVALID_JWT_FORMAT`**, and `signature_valid` / `expired` / `expires_at` / `issued_at` are always present (null, never missing).
+- A JWT on an opaque-token endpoint → 401 `INVALID_TOKEN`.
 
-| Gherkin phrasing | Header sent | Expected code |
-|---|---|---|
-| `… with token "token" …` | `Authorization: Bearer <resolved token>` | `INVALID_TOKEN` when the token is wrong / revoked / belongs to another user |
-| `… with raw auth header "Basic dXNlcjpwYXNz" …` | value **verbatim** | `INVALID_TOKEN_FORMAT` (or `INVALID_TOKEN` if the value happens to be well-formed, e.g. `Bearer notarealtoken`) |
-| `… with no auth token …` | *(no header)* | `MISSING_TOKEN` |
+Broken tokens are crafted from a genuine one (`Craft "<kind>" JWT from "jwtAccess" and save as "bad"`, `src/utils/jwtTools.js`): wrong secret, tampered payload, `alg none`, `alg HS512`, forged expired, one / two / four segments, garbage, padded, bad base64, non-JSON payload, oversized, opaque, no exp, exp string, empty object.
 
-Available for: `Update user`, `Patch user`, `Delete user`, `Logout user` — see the [Step Definitions Reference](Step-Definitions-Reference#update-put).
+## Admin (`/admin/*`)
 
-```gherkin
-When Patch user "userId" with no auth token and save response as "response"
-Then Get and check status code 401 from "response"
-And Assert error code is "MISSING_TOKEN" in response "response"
+Admins are created with the seed code published in the play-qa.com UI (`play-qa-admin`): wrong / absent / empty seed → 403 `INVALID_SEED_CODE` (order: body 400 → seed 403 → duplicate 409). A non-admin on `/admin/*` → 403 `ADMIN_REQUIRED`; an admin acting on any id but its own → 403 `FORBIDDEN`. The four routes are also driven as an auth matrix by name (`Send admin "set role" request with raw auth header "…"`).
 
-When Delete user "userId" with raw auth header "Bearer " and save response as "response"
-Then Get and check status code 401 from "response"
-And Assert error code is "INVALID_TOKEN_FORMAT" in response "response"
-```
+## HTTP Basic (`GET /auth/basic`, 6)
 
----
+Not in the Swagger spec, but live (`admin` / `admin`), with a **non-standard** error shape `{ "error": "Unauthorized", "message": "<reason>" }` (no `error.code`) and `WWW-Authenticate` on the missing-header 401. `… with credentials "user:pass" …` base64-encodes for you.
 
-## `TokenSecurityTests.feature` (12 scenarios)
+## Other schemes
 
-Guards against auth-bypass and cross-account (IDOR) defects. All `@Negative`, severity `critical`.
-
-| Group | Scenarios | Expected |
-|---|---|---|
-| Empty `Bearer ` token | PATCH, PUT, DELETE, logout | 401 `INVALID_TOKEN_FORMAT` |
-| Logged-out attacker vs **another** account (victim + attacker, attacker logs out, attacks victim with `Bearer `) | DELETE, PATCH | 401 `INVALID_TOKEN_FORMAT` |
-| Malformed header outline (PATCH) | `Bearer notarealtoken` → `INVALID_TOKEN` · `deadbeefdeadbeef` → `INVALID_TOKEN_FORMAT` · `Basic dXNlcjpwYXNz` → `INVALID_TOKEN_FORMAT` · `Bearer` → `INVALID_TOKEN_FORMAT` · `Bearer 000000000000` → `INVALID_TOKEN` | 401 |
-| Valid token of user B used against user A (logout) | 1 | 401 `INVALID_TOKEN` |
-
-### The "empty Bearer bypass" report
-An `Authorization: Bearer ` header (empty token, trailing space) was once suspected of bypassing auth. Verified against the live API: it is rejected with `401 INVALID_TOKEN_FORMAT`. The scenarios above are green regression guards — a silent 200/204 would fail them.
-
-### Wire-level note
-axios trims surrounding whitespace from header values (`AxiosHeaders` → `sanitizeHeaderValue`), and RFC 7230 servers strip optional whitespace anyway, so `"Bearer "` reaches the middleware as `"Bearer"` — the same thing any real client sending `"Bearer "` produces. Both spell `INVALID_TOKEN_FORMAT`.
-
----
-
-## `BasicAuthTests.feature` (6 scenarios) — `GET /auth/basic`
-
-A QA practice endpoint with hardcoded `admin` / `admin` credentials and a **non-standard** error shape (no `error.code`):
-
-```json
-{ "error": "Unauthorized", "message": "<reason>" }
-```
-
-| Request | Expected |
-|---|---|
-| `admin:admin` (`Basic YWRtaW46YWRtaW4=`) | 200, `success: true`, `user: "admin"` |
-| no header | 401, `WWW-Authenticate: Basic realm=…`, message `Basic authentication required` |
-| `admin:wrong` | 401, `Invalid username or password` |
-| `Bearer sometoken` | 401, `Invalid authentication format` |
-| `Basic !!!notbase64` | 401, `Invalid base64 encoding` |
-| `Basic YWRtaW4=` (no colon) | 401, `Invalid credentials format` |
-
-Steps live in `src/steps/basicAuthSteps.js`: `… with credentials "user:pass" …` (base64-encodes for you), `… with raw auth header "…" …`, `… with no auth header …`.
+- **Store personas** (`POST /store/login`, password `secret_sauce`): `locked_out_user` → 403 `USER_LOCKED_OUT` only with the right password; credentials are case- and whitespace-sensitive.
+- **Files:** metadata and download are public and ignore a bad token; a token-owned file deleted by anyone else, or with no token → 404 `FILE_NOT_FOUND`.
+- **Webhooks:** the private inbox `token` and the public `ingest_token` are not interchangeable (404 `WEBHOOK_NOT_FOUND`); captured `Authorization` / `Cookie` values are masked `***`.

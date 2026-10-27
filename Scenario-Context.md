@@ -1,97 +1,70 @@
-# Scenario Context
+# Scenario Context — the World
 
-`src/context/scenarioContext.js` is the central variable store that lets Gherkin steps share data within and across scenarios.
+Steps share data through **the World** (`src/support/world.js`): Cucumber builds a fresh one for every scenario — every Outline row too — so nothing leaks between scenarios. Inside a step it is `this`.
+
+> The old module-global `scenarioContext.js` with `_g` / `_l` suffixes is gone. It keyed local values by scenario *name*, so Outline rows (same name) could read each other's leftovers.
 
 ## API
 
 ```js
-const ctx = require('../context/scenarioContext');
-
-ctx.setScenario(scenario)   // called in Before hook — registers current scenario
-ctx.save(key, value)        // stores a value
-ctx.get(key, failIfMissing) // retrieves a value
-ctx.str(key)                // get() + String() cast
-ctx.assertStatusCode(expectedCode, varName)  // asserts response status
+this.save(key, value)          // store a value
+this.get(key, failIfMissing)   // the value — or, for an unknown key, the key itself (see "Literal fallback")
+this.str(key)                  // get() as text; an unknown key containing ${…} is interpolated
+this.opt(key)                  // the value or undefined — optional inputs
+this.render(template)          // interpolate ${key} placeholders; an unknown key fails loudly
+this.res(key)                  // a saved HTTP response (fails when missing or not a response)
+this.body(key)                 // its parsed body
+this.query(text)               // URLSearchParams of a raw query string, ${key} interpolated
+this.bearer(tokenKey)          // { Authorization: "Bearer <token>" } for a context token
+this.rawAuth(text)             // { Authorization: <verbatim text> }, ${key} interpolated
+this.defer(fn)                 // register a cleanup, run LIFO after the scenario, pass or fail
 ```
 
-## Variable Scoping
+## Literal fallback
 
-### Local scope (default)
-Any key without a suffix is scoped to the current scenario. Different scenarios with the same key name do not interfere.
-
-```gherkin
-Given Generate email and save as "email"
-# "email" exists only in this scenario
-```
-
-### Explicit local (`_l` suffix)
-Same as default local. The `_l` suffix is stripped before storing.
+`get()` of a key that was never saved returns the key itself, so quoted literals work without a prior `Save string` step:
 
 ```gherkin
-Given Generate email and save as "email_l"
-# stored as "email", local to this scenario
-```
-
-### Global scope (`_g` suffix)
-The `_g` suffix is stripped and the value is stored in a shared map across **all** scenarios. Use this to pass data from one scenario to a later one in the same run.
-
-```gherkin
-# Scenario 1 — create the duplicate seed
-Given Generate email and save as "email_g"
-# stored as "email" in global map
-
-# Scenario 2 — reference it
-Given Save string "email_g" as "email"
-# ctx.get("email_g") → resolves to the global "email" value
-```
-
-> **Important:** Global state persists for the entire test run. Use `_g` only when you intentionally want cross-scenario dependency (e.g., duplicate-email negative tests).
-
-## Passthrough Behavior
-
-If `ctx.get(key)` is called and the key is not found in either local or global scope, it returns the raw key string itself (rather than `undefined`). This is intentional — it allows Gherkin to pass literal string values without a prior `Save string` step:
-
-```gherkin
-# This works without any "Save string" setup:
 When Send HEAD exists request for "notanobjectid" and save response as "response"
-# ctx.str("notanobjectid") returns "notanobjectid" — the literal string
+# "notanobjectid" is not a key → the literal is sent
 ```
 
-## Registering the Current Scenario
+Consequence: pick literals that cannot collide with a key. The bio setter stores `profileBio` so the literal `"bio"` stays usable in assertions.
 
-`setScenario(scenario)` must be called before any `save`/`get` calls. This is done automatically by the `Before` hook in `commonSteps.js`:
+## `${key}` interpolation
 
-```js
-Before(function (scenario) {
-  ctx.setScenario(scenario);
-});
-```
-
-This hook fires before every scenario. Without it, local scope lookups would fail because the context doesn't know which scenario's local map to use.
-
-## Example — End-to-End Flow
+Raw bodies, raw `Authorization` values and query strings are templates:
 
 ```gherkin
-Scenario: Create then patch then verify
-  # Step 1: generate and store
-  Given Generate email and save as "email"
-  And Generate username and save as "username"
-  And Generate password and save as "password"
-  And Generate first name and save as "firstName"
-  And Generate last name and save as "lastName"
-
-  # Step 2: create user — response saved into context
-  When Create user with body and save response as "createRes"
-  Then Get and check status code 201 from "createRes"
-
-  # Step 3: extract fields from saved response
-  And Extract "id" from "createRes" and save as "userId"
-  And Extract "access_token" from "createRes" and save as "token"
-
-  # Step 4: generate new values for update
-  Given Generate email and save as "email"
-
-  # Step 5: use extracted values in next request
-  When Patch user "userId" with field "email" value "email" token "token" and save response as "patchRes"
-  Then Get and check status code 200 from "patchRes"
+When Send GET users list request with query "filter=address.country:${country}&limit=5" and save response as "response"
+When Create user with raw body "{\"email\":\"${email}\",\"username\":\"x\"}" and save response as "response"
+When Get JWT me with raw auth header "${jwtAccess}" and save response as "response"
 ```
+
+An unknown placeholder fails the step (`Context variable 'country' not found`) instead of sending `${country}`.
+
+## Composite setup steps
+
+To keep scenarios about what they test, a few steps create and keep only what later steps need:
+
+| Step | Saves |
+|---|---|
+| `a user with token "t"` / `a user with id "i" and token "t"` | the new user's access token (and id); requires 201 |
+| `an admin with token "t"` / `an admin with id "i" and token "t"` | the same for an admin (published seed code) |
+| `Create minimal user and save response as "r"` | the response, plus `generatedEmail` / `generatedPassword` for a later login |
+| `Extract the sandbox from "startRes"` | `sandboxId`, `sandboxToken`, `sandboxEmail`, `sandboxPassword` from a challenge start |
+| `a shared JWT session` | `jwtUserId`, `jwtEmail`, `jwtOpaqueToken`, `jwtAccess`, `jwtRefresh`, `jwtExpiredAccess` |
+
+## Run-wide state
+
+Only two things outlive a scenario, both per process:
+
+- **The shared JWT session** (`src/support/session.js`): `/jwt/login` allows 5 calls a minute and every call counts, so me / refresh / decode scenarios share one token pair. It is rebuilt after 10 minutes (access tokens live 15) and includes a token minted with a 1-second TTL — expired forever, shared by every `TOKEN_EXPIRED` case.
+- **The rate-limit buckets** (`src/http/throttle.js`) — see [Rate Limiting & Pacing](Rate-Limiting-and-Pacing).
+
+## Cleanups
+
+What a scenario creates server-side is deleted after it (`After` hook, LIFO; a failing cleanup is logged and never turns the scenario red):
+
+- uploads and webhook inboxes via `saveCreated()` (`src/support/cleanup.js`) — registered from the 201 body **even when that body breaks its contract**, because a leaked inbox counts against the 20-per-IP quota;
+- WebSocket sessions via `this.defer(() => session.close())`.

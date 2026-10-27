@@ -2,98 +2,55 @@
 
 ```
 play-api-js/
-├── package.json                        # Dependencies and npm scripts
-├── cucumber.js                         # Cucumber runner config
-├── allure.config.js                    # Allure 3 "awesome" UI plugin
-├── .env                                # Runtime config (BASE_URL, REQUEST_TIMEOUT) — git-ignored
-├── .gitignore
-├── README.md
-│
-├── .github/
-│   └── workflows/
-│       └── test.yml                    # GitHub Actions CI pipeline
-│
-├── allure-results/
-│   └── categories.json                 # Allure failure categories (committed)
-│
+├── package.json                  # scripts: test, test:smoke, test:dry, spec:drift, spec:coverage, docs:steps, allure:*
+├── cucumber.js                   # runner config: paths, require (support first), formatters, tag filter, parallel: 1
+├── allurerc.mjs                  # Allure 3 config: report name, epic → feature grouping, environment, failure categories
+├── spec/openapi.json             # Swagger 2.0 snapshot the expectations are written against (79 operations)
+├── .github/workflows/test.yml    # lint → spec-drift → 6-job epic matrix → report → GitHub Pages
+├── tools/
+│   ├── spec.js                   # shared snapshot loader
+│   ├── spec-drift.js             # live Swagger vs snapshot, per operation and response code
+│   ├── spec-coverage.js          # operations a run called (from the Allure sub-step names)
+│   └── step-reference.js         # generates the Step Definitions Reference wiki page
 ├── src/
-│   ├── config/
-│   │   └── config.js                   # Reads .env via dotenv → { baseUrl, requestTimeout }
-│   │
-│   ├── api/
-│   │   ├── apiPaths.js                 # All endpoint paths (incl. AUTH_BASIC)
-│   │   └── restClient.js               # axios wrapper — single request() with Allure step + attachments
-│   │
-│   ├── utils/
-│   │   ├── generator.js                # Random data generators
-│   │   └── jsonPath.js                 # getPath / hasPath — typed dotted-path body checks
-│   │
-│   ├── models/
-│   │   ├── createUserReq.js            # Request: POST /users/create, PUT, PATCH (+ profile/contacts/address/employment/settings sub-builders)
-│   │   ├── loginReq.js                 # Request: POST /login
-│   │   ├── createMailboxReq.js         # Request: POST /mail/create
-│   │   ├── sendMessageReq.js           # Request: POST /mail/:token/send
-│   │   ├── userResponse.js             # assertCoreFields
-│   │   ├── loginResponse.js            # assertSuccessful
-│   │   ├── mailboxResponse.js          # assertListItemsHaveNoFullBody
-│   │   ├── usersListResponse.js        # assertNotEmpty, assertItemsHaveNoField
-│   │   └── errorResponse.js            # assertCode, assertHasRequestId
-│   │
-│   ├── context/
-│   │   └── scenarioContext.js          # Global/local variable store
-│   │
-│   └── steps/
-│       ├── commonSteps.js              # Data generation, Extract, typed field/header/status assertions, debug
-│       ├── accountsSteps.js            # Users + login + logout (bearer / raw / no-auth variants) + rate-limit hooks
-│       ├── mailSteps.js                # Mailbox + message steps
-│       ├── healthSteps.js              # Health check steps
-│       ├── basicAuthSteps.js           # GET /auth/basic steps
-│       └── optionsSteps.js             # OPTIONS endpoint steps
-│
-└── features/
-    └── play_qa_api/
-        ├── CreateUserTests.feature
-        ├── GetUserTests.feature
-        ├── ListUsersTests.feature
-        ├── UserExistsTests.feature
-        ├── UpdateUserTests.feature
-        ├── PatchUserTests.feature
-        ├── DeleteUserTests.feature
-        ├── LoginTests.feature
-        ├── LogoutTests.feature
-        ├── TokenSecurityTests.feature
-        ├── BasicAuthTests.feature
-        ├── OptionsTests.feature
-        ├── HealthTests.feature
-        ├── MailboxCreateTests.feature
-        ├── MailboxGetTests.feature
-        ├── MailboxDeleteTests.feature
-        ├── MailSendTests.feature
-        └── MailMessagesTests.feature
+│   ├── config/config.js          # BASE_URL, REQUEST_TIMEOUT, ADMIN_SEED_CODE (dotenv + process.env)
+│   ├── http/
+│   │   ├── client.js             # request(): the ONE HTTP choke point (see Architecture)
+│   │   ├── throttle.js           # per-endpoint rate-limit pacing
+│   │   ├── attach.js             # the only Allure attachment path; scrub() / show() mask secrets
+│   │   └── paths.js              # every endpoint path (+ BASE = /api/v1)
+│   ├── contracts/
+│   │   ├── index.js              # ajv registry (method, path) → schema; check(), assertContract(), ContractError
+│   │   ├── schema.js             # tiny schema vocabulary: obj(), arr(), nullable(), entry()
+│   │   └── <domain>.js           # users, auth, admin, mail, files, webhooks, bugs, challenges, chaos, system
+│   ├── services/<domain>.js      # one module per API domain: plain values in, raw response out
+│   ├── builders/                 # request bodies: users (incl. admin), mail, bugs (reports, carts)
+│   ├── assertions/
+│   │   ├── body.js               # lists, ordering, pages, the error envelope
+│   │   └── headers.js            # header lookup, RFC 8288 Link parsing
+│   ├── support/
+│   │   ├── world.js              # per-scenario World: variables, ${key}, query()/bearer()/rawAuth(), defer()
+│   │   ├── hooks.js              # 60 s step timeout; failure wrapper (scrub + classify); After → cleanups
+│   │   ├── auth.js               # bearer / raw / none / basic Authorization headers
+│   │   ├── cleanup.js            # saveCreated(): register deletion, even on a contract violation
+│   │   └── session.js            # one shared JWT session per run
+│   ├── utils/                    # generator, jsonPath, jwtTools, samples, webhookSign, sse, lookup
+│   └── steps/                    # function steps on the World, one folder per domain
+│       ├── common/               # data generation, extraction, generic status / header / field / list assertions
+│       ├── users/  auth/  admin/  mail/  files/  webhooks/
+│       └── bugs/  chaos/  challenges/  system/
+└── features/play_qa_api/         # 45 feature files — see Feature Files & Coverage
 ```
 
-## Key Files Explained
+## Where Things Go
 
-### `cucumber.js`
-The main runner config. Sets the tag filter `@Run and not @Ignore and not @Bug and not @NotImplemented`, registers the Allure formatter (and requires `allure-cucumberjs` so `step()`/`attachment()` resolve the runtime), and forces `parallel: 1` (single-threaded) to share `ScenarioContext` safely.
+| You want to… | Put it in |
+|---|---|
+| call a new endpoint | its path in `src/http/paths.js`, a function in `src/services/<domain>.js` |
+| check its 2xx body | a schema + `entry()` row in `src/contracts/<domain>.js` |
+| add a step phrase | `src/steps/<domain>/` — a `function` step using `this.save()` / `this.str()` / `this.query()` |
+| assert something reusable | `src/assertions/` |
+| delete what a step creates | `saveCreated()` (`src/support/cleanup.js`) or `this.defer(fn)` |
+| pace a new rate-limited endpoint | a row in `BUCKETS` (`src/http/throttle.js`) |
 
-### `src/api/apiPaths.js`
-A single source of truth for all API paths. Static paths are constants; parameterized paths (needing `:id` or `:token`) are arrow functions:
-```js
-usersGet: (id) => `/api/v1/users/get/${id}`
-```
-
-### `src/api/restClient.js`
-axios instance with:
-- `validateStatus: () => true` — never throws on 4xx/5xx
-- `request(method, path, { body, params, headers })` — every verb goes through it: one Allure sub-step per HTTP call, parameters + awaited `Request Body` / `Response Body` attachments
-- `bearerHeader(token)` — adds `Bearer ` once, throws on null
-
-### `src/utils/jsonPath.js`
-`getPath` / `hasPath` used by every typed body assertion. See [Architecture](Architecture#utilsjsonpathjs).
-
-### `src/context/scenarioContext.js`
-The shared state store. See [Scenario Context](Scenario-Context) for full documentation.
-
-### `allure-results/categories.json`
-Committed to the repo and kept in `allure-results/` for report generation. Defines three failure categories: API Defects, Network & Connectivity Issues, and Test Infrastructure Errors.
+Generated output (`allure-results/`, `allure-report/`, `reports/`) and local notes (`docs/`, `.env`) are git-ignored.

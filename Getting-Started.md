@@ -2,9 +2,8 @@
 
 ## Prerequisites
 
-- **Node.js 20+** — [nodejs.org](https://nodejs.org)
-- **npm 9+** (bundled with Node.js)
-- **No Java required** — the `allure` npm package (pure JS) is bundled as a dev dependency
+- **Node.js 22+** (`engines` in `package.json`) — the client uses Node's built-in `FormData`, `WebSocket`, `AbortSignal.timeout` and `zlib.crc32`
+- **No Java** — the Allure 3 CLI is a pure-JS dev dependency
 
 ## Installation
 
@@ -16,67 +15,57 @@ npm install
 
 ## Configuration
 
-The framework reads `.env` in the project root (git-ignored — create it if missing). The defaults work against the live `play-qa.com` API:
+The defaults run against the live API, so `.env` (git-ignored) is optional:
 
 ```
 BASE_URL=https://www.play-qa.com
 REQUEST_TIMEOUT=20000
+ADMIN_SEED_CODE=play-qa-admin
 ```
 
-`REQUEST_TIMEOUT` is the single axios deadline in milliseconds (connect + response). To run against a different environment, set `BASE_URL` at the command line — it overrides `.env`:
+Shell variables win over `.env`: `BASE_URL=https://staging.play-qa.com npm test`. All options: [Configuration Reference](Configuration-Reference).
+
+## Verifying Setup (Dry Run)
+
+Check offline that every step resolves to exactly one definition:
 
 ```bash
-BASE_URL=https://staging.play-qa.com npm test
+npm run test:dry
+# 799 scenarios (799 skipped) — no "undefined", no "ambiguous"
 ```
 
 ## Running Tests
 
 ```bash
-# Run all @Run scenarios (default) — ~10 minutes because of rate-limit pacing
-npm test
+npm test                     # everything: ≈ 21–23 min serially (rate-limit pacing on /login, /jwt/login, uploads, inboxes)
+npm run test:smoke           # @Smoke only
 
-# Run smoke tests only
-npm run test:smoke
+# one epic — what each CI matrix job runs
+npx cucumber-js --tags "@Run and @allure.label.epic:Webhooks"
 
-# Run a specific feature file
+# one feature file / one scenario
 npx cucumber-js features/play_qa_api/TokenSecurityTests.feature
-
-# Run by tag
-npx cucumber-js --tags "@Negative and @allure.label.subSuite:Login"
-
-# Run a single scenario by name
 npx cucumber-js --name "PUT with empty Bearer token"
 ```
 
-## Generating Allure Reports
+> A CLI `--format` **replaces** the profile's formatters. Add `--format allure-cucumberjs/reporter` when you
+> override formats and still want Allure results (e.g. for `spec:coverage`).
 
-After a test run, `allure-results/` is populated with JSON result files.
-
-```bash
-# Generate the HTML report
-npm run allure:generate
-
-# Open the report in your browser
-npm run allure:open
-```
-
-> **Note:** `allure-results/categories.json` must be present before generating — it is committed to the repo and excluded from the `.gitignore` auto-clean pattern.
-
-## Verifying Setup (Dry Run)
-
-Check that all step definitions resolve without running actual HTTP requests:
+## Reports and Spec Tools
 
 ```bash
-npx cucumber-js --dry-run --format summary
-# Expected: 181 scenarios (181 skipped), 1082 steps — no "undefined" or "ambiguous"
+npm run allure:generate && npm run allure:open   # Allure 3 Awesome report from allure-results/
+npm run spec:coverage                            # which of the 79 operations the last run called
+npm run spec:drift                               # live Swagger vs spec/openapi.json
+npm run docs:steps                               # regenerate the Step Definitions Reference
 ```
 
 ## Common Issues
 
-| Problem | Solution |
+| Problem | Cause / solution |
 |---|---|
-| `Error: Cannot find module 'allure-js-commons'` / `'allure'` | Run `npm install` |
-| Tests fail with 429 | Server rate limit hit — increase sleep values in `accountsSteps.js` hooks |
-| Whole run red with `521` / "origin_down" bodies | The origin behind Cloudflare is down — check `curl https://www.play-qa.com/api/v1/health` and re-run later |
-| A scenario is `skipped` and its Before hook is `broken` with "Cannot attach when a step/hook is not running" | An Allure attachment was not awaited; `restClient` awaits every `attachment()` — keep that pattern in new code |
-| Allure report blank | Run `npm run allure:generate` — `allure-results/` must exist and contain JSON files |
+| A whole run is red with `521` / `origin_down` | The origin behind Cloudflare is down. Check `curl https://www.play-qa.com/api/v1/health` and re-run later — the report files these under **API outage** |
+| Scattered `429` | Something called a limited endpoint faster than its bucket refills — usually a second test process from the same IP. Keep `parallel: 1` and one run per IP; pacing lives in `src/http/throttle.js` |
+| A step times out after 60 s | One step made several throttled calls in a row (each `/login` may wait 12.5 s). Raise that step's `{ timeout }` |
+| `Context variable 'x' not found` | A `${x}` placeholder or a required key was never saved by an earlier step |
+| Allure report blank | Run `npm run allure:generate` after a run that used the Allure formatter (the default profile does) |
