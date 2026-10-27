@@ -121,7 +121,10 @@ The **epic** tag also selects the CI matrix job, and the Allure report groups by
 
 ```bash
 npx cucumber-js --tags "@Run and @allure.label.epic:Chaos_Engineering"   # one epic
-npx cucumber-js --tags "@allure.label.subSuite:JWT_Refresh"              # one feature
-npx cucumber-js features/play_qa_api/WebhookCaptureTests.feature         # one file
+npx cucumber-js --tags "@Run and @allure.label.subSuite:JWT_Refresh"     # one feature file (each has its own subSuite)
+npx cucumber-js --name "Capture a HEAD request"                          # scenarios by name
 npx cucumber-js --tags "@Smoke"                                          # smoke
 ```
+
+> Passing a feature file path does **not** narrow the run: a path on the command line is added to the
+> profile's `paths` (`features/**/*.feature`), so everything still runs. Select with `--tags` or `--name`.

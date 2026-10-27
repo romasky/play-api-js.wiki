@@ -43,10 +43,13 @@ npm run test:smoke           # @Smoke only
 # one epic — what each CI matrix job runs
 npx cucumber-js --tags "@Run and @allure.label.epic:Webhooks"
 
-# one feature file / one scenario
-npx cucumber-js features/play_qa_api/TokenSecurityTests.feature
+# one feature file (each has its own subSuite tag) / scenarios by name
+npx cucumber-js --tags "@Run and @allure.label.subSuite:Token_Security"
 npx cucumber-js --name "PUT with empty Bearer token"
 ```
+
+> A feature file **path** on the command line does not narrow the run — it is added to the profile's
+> `paths`, so the whole suite runs. Select with `--tags` or `--name` instead.
 
 > A CLI `--format` **replaces** the profile's formatters. Add `--format allure-cucumberjs/reporter` when you
 > override formats and still want Allure results (e.g. for `spec:coverage`).
